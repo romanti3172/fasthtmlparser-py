@@ -4,16 +4,16 @@ version = 4
 
 [[package]]
 name = "fasthtmlparser"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37995942aba3255b2b2b93e17482f3813d5789459c36379b94ebd415a2e15e11"
+checksum = "20d59591b1f71f70b7043257337b132cff12426047e45d06d8fb867e1c01b19b"
 dependencies = [
  "memchr",
 ]
 
 [[package]]
 name = "fasthtmlparser-py"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "fasthtmlparser",
  "pyo3",
