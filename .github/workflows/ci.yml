@@ -22,6 +22,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: dtolnay/rust-toolchain@stable
+      # The test pages of Mozilla Readability (Apache License 2.0) are not in the repository: article() is checked on
+      # them at the commit whose 130 pages the .NET data in testdata/features/expected-articles was made from.
+      - name: Mozilla Readability test pages
+        shell: bash
+        run: |
+          git init -q "${{ runner.temp }}/readability"
+          cd "${{ runner.temp }}/readability"
+          git fetch -q --depth 1 https://github.com/mozilla/readability ab4027a8b37669745016869a37a504727992b2ba
+          git checkout -q FETCH_HEAD
       - name: Build and test
         shell: bash
         run: |
@@ -30,6 +39,8 @@ jobs:
           pip install maturin pytest
           maturin develop --release
           pytest -q
+        env:
+          FHP_READABILITY_PAGES: ${{ runner.temp }}/readability/test/test-pages
 
   lint:
     runs-on: ubuntu-latest
@@ -41,7 +52,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
 
-  # Every library of the benchmark must extract the same records.
+  # Every library of the benchmark must extract the same records (and every converter, sanitizer and extractor of the
+  # feature benchmarks run on every page).
   bench:
     runs-on: ubuntu-latest
     steps:
@@ -53,8 +65,16 @@ jobs:
       - run: |
           python -m venv .venv && . .venv/bin/activate
           pip install maturin selectolax lxml parsel beautifulsoup4
+          pip install fasthtmlparser-pure markdownify html2text nh3 "bleach[css]" extruct readability-lxml trafilatura readabilipy
           maturin develop --release
           python bench/bench.py --check
+          python bench/bench_markdown.py --check
+          python bench/bench_sanitize.py --check
+          python bench/bench_jsonld.py --check
+          git init -q "${{ runner.temp }}/readability"
+          git -C "${{ runner.temp }}/readability" fetch -q --depth 1 https://github.com/mozilla/readability ab4027a8b37669745016869a37a504727992b2ba
+          git -C "${{ runner.temp }}/readability" checkout -q FETCH_HEAD
+          python bench/bench_article.py "${{ runner.temp }}/readability/test/test-pages" --check
 
   # abi3 wheels (one per platform for Python 3.10+) and the sdist.
   wheels:
