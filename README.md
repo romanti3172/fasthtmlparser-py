@@ -56,6 +56,8 @@ tag.text              # visible text, entities decoded, whitespace collapsed
 tag.text_line_breaks  # <br> and block elements → new lines, <p> and headings → paragraphs
 tag.attr("data-src")  # decoded value, "" when missing; attr_raw(): as written
 tag.attrs             # {"href": "...", "class": "..."}
+tag.attributes()      # [Attribute], in source order: .name (lower case), .value (decoded), .body (as written),
+                      #   .has_value; for name, value in tag.attributes(): ...
 tag.href, tag.src     # absolute URLs; href_from(base) / src_from(base)
 tag.mailto, tag.tel   # the address of a mailto: link, the number of a tel: link
 tag.body, tag.outer_html, tag.source   # inner HTML, the whole element, the opening tag
@@ -68,11 +70,195 @@ tag.find_parent("table"), tag.find_next("h2"), tag.text_after_until("br")
 len(doc), doc[0], doc[-1], list(doc)    # every tag, comments included
 ```
 
+### Forms
+
+A form and what a browser would send when it is submitted:
+
+```python
+form = doc.find("input", attr=("name", "username")).form()   # or doc.forms()[0], or form_tag.form()
+form.action      # absolute URL: the action attribute, or the page URL
+form.method      # "get" (the default), "post" or "dialog"
+form.enctype     # "application/x-www-form-urlencoded" (the default), "multipart/form-data" or "text/plain"
+form.controls()  # the input, select, textarea and button tags of the form, also outside it with form="id"
+form.node        # the <form> tag
+
+fields = form.fields()          # [(name, value), ...] in document order
+fields = form.fields(button)    # with the submit button that is "clicked" (an ASP.NET postback often needs it)
+requests.post(form.action, data=fields)              # or urllib.parse.urlencode(fields)
+```
+
+`fields()` follows the HTML standard: controls without a name and disabled ones (also inside `<fieldset disabled>`)
+are left out; a checkbox or radio button is sent only when checked, with its value or `on` (of the radio buttons with
+one name only the last checked one); a `select` sends its selected options (one without `multiple`: the last selected,
+or the first enabled option when none is); an option without `value` sends its text; a `textarea` sends its text; line
+breaks are sent as CR LF; text fields drop line breaks, `url` and `email` are trimmed; submit and image buttons are sent
+only as the submitter (`name.x=0`, `name.y=0` for an image); file inputs are left out.
+
+### Markdown
+
+A page, or any part of it, as Markdown (CommonMark with the GitHub tables, strikethrough and task lists): for a
+language model, a search index, a note to keep.
+
+```python
+doc = fh.parse(html, url="https://example.com/blog/post")
+
+page = doc.markdown()                                  # the whole page
+article = doc.find("article").markdown()               # one part of it
+specs = doc.css_first("table.specs").markdown()        # "| Name | Value |\n| --- | --- |\n| ..."
+text = doc.find("main").markdown(links=False, images=False)   # only the text and its structure
+
+fh.html_to_markdown("<h2>Title</h2><p>Some <b>bold</b> text</p>")   # "## Title\n\nSome **bold** text"
+```
+
+- Headings, paragraphs, line breaks, emphasis, strikethrough, quotes, rules, nested lists (numbered from their `start`,
+  task lists with checkboxes), definition lists, code spans, code blocks with their language (`class="language-…"`),
+  links and images with their titles.
+- A table of data becomes a GitHub table: `colspan` and `rowspan` keep the columns in place, and a table without a
+  heading row gets an empty one. A table that only lays out a page (a table inside it, a single column,
+  `role="presentation"`) is written as the blocks in its cells.
+- Only what a browser shows: `head`, `script`, `style`, `noscript`, `template`, comments, `svg` and form controls are
+  left out.
+- Links and images are absolute when the document has a URL, the same addresses as `href` / `src` give. An image that
+  a script loads on scroll is taken from `data-src`; a link without an address or with a script is written as its text.
+- Text gets a backslash only where Markdown would read it as its own: `snake_case`, `2 * 3`, `[1]` and `AT&T` stay as
+  they are; `*text*`, or a line that starts with `#`, `-` or `1.`, is escaped. Emphasis that Markdown would not take
+  for emphasis (`**Note:**text`) gets an empty comment next to it, two lists in a row get different markers, a link
+  around several blocks becomes a link in each of them.
+- One pass over the parsed tags, linear time on any markup. Lines end with LF; the result has no line break at its
+  start or end. `html_to_markdown("")` is `""`; `markdown()` of a tag with nothing to show is `""`.
+
+The output is the one of z3l.FastHtmlParser (.NET), char for char (see below).
+
+### Sanitize
+
+Untrusted HTML (comments, posts, e-mails, scraped pages) made safe to put in a page: an allowlist sanitizer.
+
+```python
+fh.sanitize_html('<p onclick="steal()">Hi <script>alert(1)</script></p>')   # "<p>Hi </p>"
+
+doc = fh.parse(html, url="https://example.com/post/1")    # relative links are made absolute
+safe = doc.sanitize()                                     # the whole page
+comment = doc.css_first("div.comment").sanitize(          # one part of it, with other options
+    link_rel="nofollow noopener",                         # every kept link gets this rel
+    allowed_tags=fh.SANITIZE_ALLOWED_TAGS | {"iframe"},   # video embeds
+    removed_with_content=fh.SANITIZE_REMOVED_WITH_CONTENT - {"iframe"},
+    allowed_attributes=fh.SANITIZE_ALLOWED_ATTRIBUTES - {"style"},
+)
+```
+
+- Only the allowed tags, attributes, URL schemes (`http`, `https`, `mailto`, `tel`, relative) and CSS properties with
+  plain values are kept. A tag that is not allowed is left out and its text stays; `script`, `style`, form controls,
+  frames and media go with their content.
+- Keyword options (all of `Document.sanitize()`, `Node.sanitize()` and `sanitize_html()`): `allowed_tags`,
+  `allowed_attributes`, `url_attributes` (checked as URLs), `allowed_schemes`, `allowed_css_properties`,
+  `removed_with_content`: sets of names that replace the defaults, the frozensets `fh.SANITIZE_ALLOWED_TAGS`,
+  `SANITIZE_ALLOWED_ATTRIBUTES`, `SANITIZE_URL_ATTRIBUTES`, `SANITIZE_ALLOWED_SCHEMES`,
+  `SANITIZE_ALLOWED_CSS_PROPERTIES`, `SANITIZE_REMOVED_WITH_CONTENT` (case is ignored); `allow_data_attributes=False`
+  (`data-*`), `allow_data_images=False` (`data:image/png;...` in `img src`, never svg), `absolute_urls=True`,
+  `link_rel=None` (the link's own `rel`, if allowed).
+- Never kept, whatever the options say: event handlers (`on*`), `srcdoc`, `script`, `style`, `template`, `noscript`,
+  `svg`, `math`, `base`, `meta`, `link` and the other tags whose content a browser does not read as HTML. Hidden schemes
+  (`JaVaScRiPt:`, `jav&#x09;ascript:`, entities, control chars) are found; CSS with `url(`, `expression`, comments or
+  escapes is dropped.
+- The result is written anew: lower-case tags, attributes in double quotes, every text and value escaped, every
+  element closed and the end tags a browser would imply written where it would imply them. On random broken markup a
+  tokenizer finds only allowed tags and attributes in the result, and sanitizing it again changes nothing
+  (`tests/test_sanitize.py`).
+- One pass over the parsed tags, linear time on any markup (100,000 nested `<div>` included). `sanitize_html("")` is
+  `""`; `Node.sanitize()` keeps the tag itself only when it is allowed.
+
+The output is the one of z3l.FastHtmlParser's `Sanitize()` (.NET), char for char.
+
+### Structured data (JSON-LD)
+
+The `<script type="application/ld+json">` blocks of a page: the products, offers, breadcrumbs, articles and
+organizations it describes for search engines (schema.org).
+
+```python
+data = fh.parse(html, url="https://shop.example.com/p/1").json_ld()   # or fh.json_ld(html, url)
+
+product = data.find("Product")                     # at the top, in "@graph" or inside another item
+if product is not None:
+    offer = product.get_item("offers")
+    print(product.get_string("name"), offer.get_decimal("price"), offer.get_string("priceCurrency"))
+    print(product.get_url("image"))               # absolute with the page URL, from a string or an ImageObject
+
+crumbs = data.find("BreadcrumbList")
+for crumb in crumbs.get_items("itemListElement") if crumbs else []:
+    print(crumb.get_string("name") or crumb.get_item("item").get_string("name"))
+```
+
+- `StructuredData`: `items` (the items at the top of the blocks, arrays and `"@graph"` opened), `errors`,
+  `find(type)`, `find_all(type)` (at any depth, in the order of the page; the type is compared without the schema.org
+  prefix and the case: `"product"` finds `"https://schema.org/Product"`, not `"ProductGroup"`), `find_by_id(id)`.
+- `StructuredItem`: `types` (without the schema.org prefix), `id`, `source` (`StructuredDataSource.JSON_LD`),
+  `position` (the UTF-8 byte offset of its `<script`, as `Node.pos`), `value` (the item as a dict, numbers as `int` or
+  `Decimal`, as `json.loads(..., parse_float=Decimal)` gives it), `to_json()` (numbers as written, repeated names
+  kept), `is_type(type)`, `has(property)` and the getters `get_string`, `get_strings`, `get_decimal`, `get_url`,
+  `get_urls`, `get_item`, `get_items`.
+- The getters take the different ways sites write one thing: `1990`, `"1990"` and `"1 990,50"` give the same
+  `get_decimal()` (a `Decimal`, as .NET's decimal holds it), one value or an array of them, `{"@value": ...}`;
+  `&amp;` in strings is decoded and strings are trimmed; `get_items()` and `get_url()` follow `{"@id": ...}`
+  references to the item with that id. Read through them rather than through `value`.
+- A block that is not JSON is read again with the usual mistakes put right: raw line breaks and bad escapes (`\'`)
+  in strings, trailing commas and semicolons, comments, `<!-- -->` and CDATA, several objects in one block, the whole
+  block escaped as HTML. What still fails is in `errors` (`source`, `position`, `message`); nothing is raised. The
+  JSON reader accepts what System.Text.Json accepts with these options (no `NaN`, at most 64 deep), and a hostile
+  block (100,000 `[`, a 1 MB string) is read in linear time.
+- The items have the form of JSON-LD whatever the source: microdata and Open Graph will come as calls of their own.
+
+The results are those of z3l.FastHtmlParser's `JsonLd()` (.NET): the items, every getter of every property,
+`find_all()` and `find_by_id()`.
+
+### Article extraction (Readability)
+
+`article()` finds the main content of a page by the method of Mozilla's Readability (the reader view of Firefox): the
+article without the menus, sidebars, comments, ads and footers around it, with its metadata.
+
+```python
+doc = fh.parse(html, url="https://example.com/news/2026/11/foxes")   # or fh.article(html, url)
+
+if doc.is_probably_readable():                  # the quick test passes over lists and search pages
+    article = doc.article()                     # None when no text was found
+    if article is not None:
+        print(article.title, article.byline, article.published_time)
+        markdown = article.markdown             # for a language model
+        clean = article.content                 # clean HTML, safe to show
+```
+
+- `ReadableArticle`: `title`, `byline`, `excerpt`, `site_name`, `published_time`, `image` from JSON-LD, Open Graph,
+  Twitter and Dublin Core metadata, or from the page itself (`<title>` without the site name, a byline, the first
+  paragraph); `language` from `<html lang>`. A field the page does not give is `None`.
+- `content` is the article as clean HTML, written by the sanitizer: paragraphs, headings, lists, tables of data,
+  links, images (lazy ones from `data-src`) and code, absolute with the page URL; `markdown` and `text_content` are
+  made from it (once, when first read), `length` is `len(text_content)`.
+- `is_probably_readable(*, min_content_length=140, min_score=20.0)` (Readability's `isProbablyReaderable`): enough
+  paragraphs of shown text outside the parts that look like sidebars; much faster than `article()`.
+  `fh.is_probably_readable(html)` takes a string.
+- The page is not changed: what Readability removes is marked in the tag list and the text is counted in one pass;
+  linear time on any markup. JSON-LD is read by `json_ld()`, but `{"@id"}` references are not followed for the
+  metadata, as in Readability: the publisher they lead to is often the company rather than the site.
+
+The results are those of z3l.FastHtmlParser's `Article()` (.NET), every field char for char; on the 130 test pages of
+Mozilla Readability the text of the article matches Mozilla's expected one at 0.99 (mean F1 by words), and 498 of 502
+metadata fields are the same, as in .NET.
+
+The pure-Python port [fasthtmlparser-pure](https://pypi.org/project/fasthtmlparser-pure/) has the same API, so code
+runs on either; to use this package where its wheels install and the pure one elsewhere:
+
+```python
+try:
+    import fasthtmlparser as fh
+except ImportError:
+    import fasthtmlparser_pure as fh
+```
+
 A missing tag is `None`, a missing value is `""`. An invalid selector raises `fh.CssSelectorError`, an invalid XPath
 expression `fh.XPathError` (both are `ValueError`s); `xpath()` on an expression that gives a number or string raises
 `XPathError` too (use `xpath_value`). The string methods compile and cache queries. A `Node` keeps its document alive,
-nodes compare equal when they are the same tag, and are hashable. The GIL is released while a page is parsed, and
-documents and compiled queries can be shared between threads. Type stubs are included.
+nodes compare equal when they are the same tag, and are hashable. The GIL is released while a page is parsed and while
+`markdown()`, `sanitize()`, `json_ld()` and `article()` run; documents and compiled queries can be shared between
+threads. Type stubs are included.
 
 CSS: type, `*`, `#id`, `.class`, attribute selectors with all operators and the `i` / `s` flags, the four combinators,
 selector lists, `:first-child`, `:last-child`, `:only-child`, `:*-of-type`, `:nth-child(An+B [of S])` and its relatives,
@@ -89,6 +275,17 @@ tree construction (no implied `<tbody>` or `<html>`), and documents are read-onl
 (fixtures, broken markup, cut-off pages, CR LF, 600-deep nesting, ...) every tag's name, position, text, text with line
 breaks, attributes, navigation and links, and 569 XPath / CSS queries on the document and from three tags of each
 page, must give exactly what z3l.FastHtmlParser (.NET) gives. So the bindings are checked as well as the parser.
+
+`tests/test_conformance_features.py` (the test of the pure-Python port, with only the import changed) does the same
+for `attributes()`, the forms, `form()`, `markdown()` (of the page, with and without links and images, of
+`html_to_markdown()` and of the first six blocks of each page), `sanitize()` (with the default options and two other
+sets, of `sanitize_html()` and of the same blocks), `json_ld()` (the items, every getter of every property, the errors,
+`find_all()` and `find_by_id()`), `article()` (every field) and `is_probably_readable()` on those pages and on 492 more
+(the HTML snippets of the .NET feature tests): the data in `testdata/features` is written by the .NET version's
+`tools/conformance`. `article()` is also checked on the 130 test pages of Mozilla Readability, which are not in the
+repository: clone github.com/mozilla/readability and set `FHP_READABILITY_PAGES` to its `test/test-pages` (CI does).
+The unit tests of the features (`tests/test_forms.py`, `test_markdown.py`, `test_sanitize.py`, `test_jsonld.py`,
+`test_article.py`) are those of the pure-Python port too.
 
 ## Benchmarks
 
