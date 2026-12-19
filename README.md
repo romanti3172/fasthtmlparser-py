@@ -313,6 +313,53 @@ Scrape a page: parse and extract the records (books: 20 × title, price, rating;
 | 20 books, `find` | 152 μs | | | |
 | 10 quotes | 74 μs | 271 μs | parsel 1,030 μs | 5,984 μs |
 
+Features (`bench/bench_markdown.py`, `bench_sanitize.py`, `bench_jsonld.py --pages <dir>`,
+`bench_article.py <mozilla/readability>/test/test-pages`): from the HTML string to the result, parsing included,
+against the pure-Python port [fasthtmlparser-pure](https://pypi.org/project/fasthtmlparser-pure/) (same API, same
+results) and the usual Python libraries; the ratio is the time against this package.
+
+| HTML -> Markdown | fasthtmlparser | fasthtmlparser_pure | markdownify (BeautifulSoup, html.parser) | markdownify (BeautifulSoup, lxml) | html2text |
+|---|---:|---:|---:|---:|---:|
+| quotes, 11 KB | 69 μs | 2,811 μs (41x) | 9,052 μs (132x) | 7,834 μs (114x) | 4,981 μs (72x) |
+| laptops, 38 KB | 143 μs | 4,944 μs (35x) | 24,711 μs (173x) | 19,963 μs (139x) | 12,358 μs (86x) |
+| books, 51 KB | 208 μs | 7,329 μs (35x) | 29,343 μs (141x) | 25,326 μs (122x) | 18,499 μs (89x) |
+| books x10, 510 KB | 2,231 μs | 75,033 μs (34x) | 296,250 μs (133x) | — (1) | 182,543 μs (82x) |
+
+(1) lxml stops at the first `</html>`: of the ten pages it converts the first one only.
+
+| Sanitize | fasthtmlparser | fasthtmlparser_pure | nh3 (Rust ammonia) | bleach (html5lib) |
+|---|---:|---:|---:|---:|
+| comment, 1 KB | 12 μs | 243 μs (20x) | 108 μs (8.9x) | 1,311 μs (108x) |
+| quotes, 11 KB | 78 μs | 2,145 μs (27x) | 519 μs (6.7x) | 10,492 μs (134x) |
+| laptops, 38 KB | 174 μs | 5,576 μs (32x) | 1,351 μs (7.8x) | 25,215 μs (145x) |
+| books, 51 KB | 203 μs | 6,586 μs (32x) | 1,542 μs (7.6x) | 30,519 μs (151x) |
+| books x10, 510 KB | 2,181 μs | 65,796 μs (30x) | 15,913 μs (7.3x) | 303,828 μs (139x) |
+
+| JSON-LD of a page | fasthtmlparser | fasthtmlparser_pure | extruct (JSON-LD) | BeautifulSoup + json |
+|---|---:|---:|---:|---:|
+| books product + JSON-LD, 10 KB | 25 μs | 420 μs (17x) | 329 μs (13x) | 2,477 μs (100x) |
+| bbc, 374 KB | 233 μs | 6,122 μs (26x) | 6,617 μs (28x) | 28,624 μs (123x) |
+| engadget, 341 KB | 280 μs | 7,421 μs (26x) | 6,618 μs (24x) | 46,031 μs (164x) |
+| nike, 797 KB | 456 μs | 11,183 μs (25x) | 12,296 μs (27x) | 49,558 μs (109x) |
+| wikipedia-jsonld, 172 KB | 260 μs | 7,153 μs (28x) | 5,632 μs (22x) | 38,286 μs (147x) |
+
+On five more pages (The Guardian, The New York Times, The Verge, Wikipedia, a schema.org test page: blocks wrapped in
+CDATA) only `json_ld()` reads the data: extruct raises `JSONDecodeError` and `json.loads` finds nothing.
+
+| Mozilla's 130 test pages | fasthtmlparser | fasthtmlparser_pure | readability-lxml | trafilatura | readabilipy (pure Python) |
+|---|---:|---:|---:|---:|---:|
+| all pages, total | 0.11 s | 2.49 s (22x) | 7.69 s (67x) | 4.54 s (39x) | 34.40 s (299x) |
+| median page | 0.7 ms | 14.0 ms (20x) | 32.5 ms (46x) | 23.5 ms (33x) | 180.3 ms (253x) |
+| largest page (yahoo-2, 1,592 KB) | 3 ms | 48 ms (16x) | 173 ms (57x) | 186 ms (61x) | 1,464 ms (479x) |
+| Ars Technica, 54 KB | 0.5 ms | 8.5 ms (19x) | 23.7 ms (52x) | 13.6 ms (30x) | 121.9 ms (266x) |
+| Medium, 116 KB | 0.8 ms | 14.1 ms (18x) | 34.5 ms (43x) | 24.7 ms (31x) | 255.1 ms (321x) |
+| Wikipedia, 238 KB | 3.5 ms | 83.2 ms (23x) | 213.1 ms (60x) | 152.6 ms (43x) | 660.4 ms (186x) |
+| New York Times, 301 KB | 1.6 ms | 28.2 ms (17x) | 51.8 ms (32x) | 45.8 ms (28x) | 488.6 ms (300x) |
+| The Guardian, 1,133 KB | 1.5 ms | 23.0 ms (15x) | 167.4 ms (111x) | 39.4 ms (26x) | 363.6 ms (242x) |
+
+The time to parse is included everywhere. tracemalloc does not see the Rust heap, so the peak memory of this package is
+in [`bench-results.md`](bench-results.md) only as a reference for the Python objects it makes.
+
 ## Build from source
 
 Needs Rust 1.85+ and [maturin](https://www.maturin.rs/):
