@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "fasthtmlparser-py"
-version = "0.1.5"
+version = "1.10.0"
 dependencies = [
  "fasthtmlparser",
  "pyo3",
